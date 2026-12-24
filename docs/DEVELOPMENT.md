@@ -174,7 +174,11 @@ program does the same:
   files the macOS Finder opens (see [File associations](#file-associations)).
 - `src/font.rs` draws text in the built-in fonts with
   [fontdue](https://crates.io/crates/fontdue), not through the system, so the
-  same font gives the same pixels everywhere.
+  same font gives the same pixels everywhere. Chinese, Japanese and Korean
+  characters come from Droid Sans Fallback, drawn through
+  [ab_glyph](https://crates.io/crates/ab_glyph): it parses a glyph when it is
+  first drawn, so the 49,000-glyph font does not cost memory or startup time
+  for its unused half.
 - `src/settings.rs` remembers the settings and the playlist between runs (see
   [Saved settings](GUIDE.md#saved-settings)); `src/m3u.rs` reads and writes
   the playlist file.

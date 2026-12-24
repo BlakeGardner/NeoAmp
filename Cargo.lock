@@ -2011,6 +2011,7 @@ dependencies = [
 name = "neoamp"
 version = "0.3.0"
 dependencies = [
+ "ab_glyph",
  "anyhow",
  "arboard",
  "cpal",

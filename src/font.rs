@@ -3,6 +3,8 @@
 //! so the text looks the same everywhere: the font a skin's `pledit.txt` names gets the
 //! built-in one made to stand in for it.
 
+use ab_glyph::{Font as _, FontRef, PxScale, ScaleFont as _, point};
+
 use crate::canvas::{Canvas, Image, Rect};
 use crate::shortcut::Style;
 use crate::skin::Skin;
@@ -81,15 +83,20 @@ pub struct TtfFont {
     font: fontdue::Font,
     /// Draws the characters `font` has no glyph for (the menus' key symbols on macOS).
     fallback: Option<fontdue::Font>,
+    /// Draws the Chinese, Japanese and Korean characters the other built-in fonts lack. It is
+    /// outlined as it is drawn, not parsed up front like `font`, since it has some 49,000
+    /// glyphs; the reference is into the static bytes built into the program.
+    cjk: FontRef<'static>,
     px: f32,
     ascent: i32,
     descent: i32,
     letter_spacing: f32,
 }
 
-// The fonts built into NeoAmp. NeoAmp reads no fonts from the system: fontdue draws these the
-// same way everywhere, so the text looks the same on every system. `fonts/README.md` says where
-// each comes from and under which licence.
+// The fonts built into NeoAmp. NeoAmp reads no fonts from the system, so the text looks the
+// same on every system: fontdue draws the Latin fonts and ab_glyph draws the CJK fallback,
+// which parses a glyph only when first drawn. `fonts/README.md` says where each comes from
+// and under which licence.
 
 /// Liberation Sans, made to Arial's measurements: the playlist's font for Arial (nearly every
 /// skin names it) and for any family not built in, and the menus' and dialogs' font.
@@ -103,6 +110,10 @@ const TAHOMA: &[u8] = include_bytes!("../fonts/tahoma.ttf");
 /// DejaVu Sans, which has the key symbols macOS writes shortcuts with (⌘ ⌥ ⇧ ← → ⌦), which
 /// the menus' font lacks.
 const DEJAVU_SANS: &[u8] = include_bytes!("../fonts/DejaVuSans.ttf");
+/// Droid Sans Fallback, with the Chinese, Japanese and Korean characters the other built-in
+/// fonts lack. It has no Latin letters, digits or punctuation, so it is used only where the
+/// font the skin asks for has no glyph.
+const DROID_SANS_FALLBACK: &[u8] = include_bytes!("../fonts/DroidSansFallback.ttf");
 
 /// The font families skins name, matched ignoring case as Windows matched them, and the
 /// built-in font each gets: one made to the same measurements where there is one, else the
@@ -182,7 +193,9 @@ impl TtfFont {
 
     /// One of the fonts built into NeoAmp, with its sizes worked out for `px`.
     fn built_in(bytes: &[u8], px: f32, letter_spacing: f32) -> TtfFont {
-        Self::sized(Self::parse(bytes, px), px, letter_spacing)
+        let cjk = FontRef::try_from_slice(DROID_SANS_FALLBACK)
+            .expect("the built-in CJK font is a TrueType file that ab_glyph reads");
+        Self::sized(Self::parse(bytes, px), px, letter_spacing, cjk)
     }
 
     /// This font, drawing those of `symbols` it lacks with the built-in DejaVu Sans, which has
@@ -206,7 +219,7 @@ impl TtfFont {
             .expect("the built-in fonts are TrueType files that fontdue reads")
     }
 
-    fn sized(font: fontdue::Font, px: f32, letter_spacing: f32) -> TtfFont {
+    fn sized(font: fontdue::Font, px: f32, letter_spacing: f32, cjk: FontRef<'static>) -> TtfFont {
         let metrics = font.horizontal_line_metrics(px);
         let ascent = metrics.map_or(px.round() as i32, |m| m.ascent.round() as i32);
         // fontdue reports the descent as a negative number.
@@ -214,6 +227,7 @@ impl TtfFont {
         TtfFont {
             font,
             fallback: None,
+            cjk,
             px,
             ascent,
             descent,
@@ -226,16 +240,19 @@ impl TtfFont {
     pub fn resized(&self, px: f32) -> TtfFont {
         TtfFont {
             fallback: self.fallback.clone(),
-            ..Self::sized(self.font.clone(), px, self.letter_spacing)
+            ..Self::sized(self.font.clone(), px, self.letter_spacing, self.cjk.clone())
         }
     }
 
-    /// The face that draws `ch`.
-    fn face(&self, ch: char) -> &fontdue::Font {
-        match &self.fallback {
-            Some(fallback) if !self.font.has_glyph(ch) && fallback.has_glyph(ch) => fallback,
-            _ => &self.font,
-        }
+    /// Whether `ch` is drawn from the CJK fallback font: the font has no glyph for it and
+    /// neither has the symbol fallback.
+    fn uses_cjk(&self, ch: char) -> bool {
+        !self.font.has_glyph(ch)
+            && !self
+                .fallback
+                .as_ref()
+                .is_some_and(|fallback| fallback.has_glyph(ch))
+            && self.cjk.glyph_id(ch).0 != 0
     }
 
     /// The face's full name, as its file gives it ("Liberation Sans").
@@ -263,7 +280,25 @@ impl TtfFont {
     }
 
     fn advance(&self, ch: char) -> f32 {
-        self.face(ch).metrics(ch, self.px).advance_width + self.letter_spacing
+        if self.uses_cjk(ch) {
+            // ab_glyph's scale is the font's height, not its em size (fontdue's px).
+            let height = self.cjk.height_unscaled();
+            let em = self
+                .cjk
+                .units_per_em()
+                .map_or(self.px, |units| self.px * height / units);
+            self.cjk
+                .as_scaled(PxScale::from(em))
+                .h_advance(self.cjk.glyph_id(ch))
+                + self.letter_spacing
+        } else {
+            let face = self
+                .fallback
+                .as_ref()
+                .filter(|fallback| !self.font.has_glyph(ch) && fallback.has_glyph(ch))
+                .unwrap_or(&self.font);
+            face.metrics(ch, self.px).advance_width + self.letter_spacing
+        }
     }
 
     #[must_use]
@@ -323,19 +358,48 @@ impl TtfFont {
         let baseline = (top + self.ascent).saturating_mul(k);
         let mut pen = x as f32;
         for ch in text.chars() {
-            let (m, bitmap) = self.face(ch).rasterize(ch, size);
-            let gx = (pen * scale).round() as i32 + m.xmin;
-            let gy = baseline - m.ymin - m.height as i32;
-            for yy in 0..m.height {
-                for xx in 0..m.width {
-                    let cov = bitmap[yy * m.width + xx];
-                    if cov == 0 {
-                        continue;
-                    }
-                    let px = gx + xx as i32;
-                    let py = gy + yy as i32;
-                    if clip.contains(px, py) {
-                        plot(px, py, cov);
+            if self.uses_cjk(ch) {
+                let em = self
+                    .cjk
+                    .units_per_em()
+                    .map_or(size, |units| size * self.cjk.height_unscaled() / units);
+                let glyph = self.cjk.glyph_id(ch).with_scale_and_position(
+                    PxScale::from(em),
+                    point(pen * scale, baseline as f32),
+                );
+                if let Some(outlined) = self.cjk.outline_glyph(glyph) {
+                    let bounds = outlined.px_bounds();
+                    let (ox, oy) = (bounds.min.x as i32, bounds.min.y as i32);
+                    outlined.draw(|gx, gy, cov| {
+                        // fontdue's coverage is 0..=255.
+                        let cov = (cov * 255.0).round().clamp(0.0, 255.0) as u8;
+                        let px = ox + gx as i32;
+                        let py = oy + gy as i32;
+                        if cov > 0 && clip.contains(px, py) {
+                            plot(px, py, cov);
+                        }
+                    });
+                }
+            } else {
+                let face = self
+                    .fallback
+                    .as_ref()
+                    .filter(|fallback| !self.font.has_glyph(ch) && fallback.has_glyph(ch))
+                    .unwrap_or(&self.font);
+                let (m, bitmap) = face.rasterize(ch, size);
+                let gx = (pen * scale).round() as i32 + m.xmin;
+                let gy = baseline - m.ymin - m.height as i32;
+                for yy in 0..m.height {
+                    for xx in 0..m.width {
+                        let cov = bitmap[yy * m.width + xx];
+                        if cov == 0 {
+                            continue;
+                        }
+                        let px = gx + xx as i32;
+                        let py = gy + yy as i32;
+                        if clip.contains(px, py) {
+                            plot(px, py, cov);
+                        }
                     }
                 }
             }
@@ -378,6 +442,17 @@ mod tests {
             }
         }
         (Rect::new(x0, y0, x1 - x0 + 1, y1 - y0 + 1), advance)
+    }
+
+    /// The total coverage `font` draws for `text`, a fingerprint that distinguishes glyph shapes.
+    fn drawn_ink(font: &TtfFont, text: &str) -> u64 {
+        let mut c = Canvas::new(80, 20, crate::canvas::Density::new(1).unwrap());
+        let clip = c.bounds();
+        font.draw_canvas(&mut c, text, 5, 4, [255, 255, 255, 255], clip);
+        let img = c.image();
+        (0..img.h)
+            .flat_map(|y| (0..img.w).map(move |x| img.get(x, y)[0] as u64))
+            .fold(0, |acc, v| acc.wrapping_mul(131).wrapping_add(v))
     }
 
     #[test]
@@ -426,12 +501,11 @@ mod tests {
         let font = plain().with_symbols(Style::Mac.symbols());
         assert!(font.fallback.is_some(), "the menu font lacks them");
         for &ch in Style::Mac.symbols() {
-            assert!(font.face(ch).has_glyph(ch), "{ch}");
+            assert!(font.fallback.as_ref().unwrap().has_glyph(ch), "{ch}");
+            assert!(!font.uses_cjk(ch), "{ch}");
         }
-        assert!(
-            std::ptr::eq(font.face('A'), &font.font),
-            "letters stay in the menu font"
-        );
+        assert!(!font.uses_cjk('A'), "letters stay in the menu font");
+        assert!(font.uses_cjk('中'), "Chinese falls back to the CJK font");
         let resized = font.resized(18.0);
         assert!(resized.fallback.is_some());
         let font = plain().with_symbols(Style::Windows.symbols());
@@ -451,6 +525,45 @@ mod tests {
             assert!(font.name().is_some(), "{family}");
             assert!(font.line_height() > 0, "{family}");
         }
+    }
+
+    #[test]
+    fn chinese_titles_are_drawn_with_the_built_in_cjk_font() {
+        let font = TtfFont::load_default(TtfFont::DEFAULT_PX);
+        assert!(!font.font.has_glyph('孙'), "Liberation Sans has no CJK");
+        assert!(font.uses_cjk('孙'));
+        assert!(!font.uses_cjk('A'), "letters stay in the playlist font");
+        assert!(
+            !font.uses_cjk('-'),
+            "punctuation stays in the playlist font"
+        );
+        // One CJK glyph is 9 px wide at 9 px, plus the playlist's half-pixel spacing.
+        assert_eq!(font.width("孙"), 10);
+        assert_eq!(font.width("孙燕姿"), 29);
+        let (sun, advance) = drawn_box(&font, "孙", 1);
+        assert_eq!(advance, 10);
+        assert!(
+            sun.w >= 7 && sun.w <= 10 && sun.h >= 7 && sun.h <= 10,
+            "a CJK glyph is drawn at 9 px: {sun:?}"
+        );
+        assert_ne!(
+            drawn_ink(&font, "孙"),
+            drawn_ink(&font, "燕"),
+            "different characters draw different shapes"
+        );
+        // Canvas density scales the CJK glyphs like the other fonts.
+        let (sun3, advance3) = drawn_box(&font, "孙", 3);
+        assert_eq!(advance3, 10, "the advance is in skin pixels at any density");
+        assert!(
+            sun3.w > sun.w * 2 && sun3.h > sun.h * 2,
+            "{sun:?} vs {sun3:?}"
+        );
+        // The menus' font gets the same CJK glyphs.
+        let menu = TtfFont::load_menu(12.0);
+        assert!(menu.uses_cjk('天'));
+        let (menu_box, menu_advance) = drawn_box(&menu, "天", 1);
+        assert!(menu_box.w > 0 && menu_box.h > 0, "{menu_box:?}");
+        assert_eq!(menu_advance, menu.width("天"));
     }
 
     #[test]

@@ -962,9 +962,12 @@ Family names are matched ignoring case, as Windows matched them. A font made
 to another's measurements takes the same room, letter for letter, and differs
 only in the shapes of a few letters. Windows' bitmap fonts (`.fon`, such as
 MS Sans Serif) get Liberation Sans too, as with Webamp's fallback to Arial.
+Characters in Chinese, Japanese and Korean, which the Latin fonts above
+lack, are drawn with the built-in Droid Sans Fallback in whichever skin font
+is showing, in the playlist and in the menus and dialogs.
 
 The fonts are in `fonts/`, which lists where each comes from and its licence
-([fonts/README.md](../fonts/README.md)); they add 2 MB to the program.
+([fonts/README.md](../fonts/README.md)); they add 5.5 MB to the program.
 
 **Mouse pointers.** Winamp skins can carry their own pointers as `.cur` files,
 one for each part of the windows: `TITLEBAR.CUR` over the main title bar,

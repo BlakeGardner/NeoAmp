@@ -22,6 +22,9 @@ image = { version = "0.25", default-features = false, features = ["bmp", "png", 
 # images and loads no files an SVG names.
 resvg = { version = "0.48", default-features = false }
 fontdue = "0.9"
+# Lazy glyph outlining for the CJK fallback font (src/font.rs): fontdue parses every glyph
+# up front, which costs too much memory for a font of 49,000 glyphs.
+ab_glyph = "0.2"
 anyhow = "1"
 log = "0.4"
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
