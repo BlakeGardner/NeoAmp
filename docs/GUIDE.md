@@ -598,7 +598,10 @@ in which case a new round starts. Next always moves on; Previous goes back
 through the entries in the order they played.
 
 **Tags.** As files are added, their tags ("Artist - Title") and lengths are
-read in the background and fill in the playlist.
+read in the background and fill in the playlist. A file with both an ID3v2
+and an ID3v1 tag is titled by the ID3v2 tag, which as well as being newer
+and fuller is the only one that holds text outside ISO-8859-1; ID3v1 fills
+in tags ID3v2 lacks.
 
 **Playlist files.** NeoAmp reads and writes extended M3U (`.m3u`, `.m3u8`) and
 Winamp's PLS (`.pls`), from LIST OPTS, the file dialogs, the command line and
@@ -728,8 +731,10 @@ says: the song (as the title), the genre, its description (as the comment),
 its name and web site, and the stream's format, bitrate, sample rate and
 channels. It follows the stream as the songs change. Tags come from
 whatever the file holds (ID3v1 and ID3v2, APE, Vorbis comments, FLAC, MP4 and
-RIFF INFO tags); a Vorbis DESCRIPTION counts as the comment. Like the Jump
-to file dialog, it is an ordinary window with the system's title bar, drawn
+RIFF INFO tags); a file with both an ID3v1 and an ID3v2 tag is shown by the
+ID3v2 tag, and ID3v1 fills in any it lacks. A Vorbis DESCRIPTION counts as
+the comment. Like the Jump to file dialog, it is an ordinary window with the
+system's title bar, drawn
 in the menus' font, and it has no clipboard: its text cannot be selected or
 copied.
 
