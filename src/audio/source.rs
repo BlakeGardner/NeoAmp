@@ -12,7 +12,8 @@ use symphonia::core::errors::Error;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
-use symphonia::core::meta::{MetadataOptions, StandardTag};
+use symphonia::core::meta::well_known::METADATA_ID_ID3V1;
+use symphonia::core::meta::{MetadataOptions, MetadataRevision, StandardTag};
 use symphonia::core::units::{Duration, Time, TimeBase, Timestamp};
 
 use super::{FileDetails, Tags, TrackInfo};
@@ -160,58 +161,110 @@ pub(super) fn details(path: &Path) -> Result<FileDetails> {
     open_format(path).map(|(_, d)| d)
 }
 
+/// Tags collected from a group of metadata revisions: the first non-empty value of each.
+#[derive(Default)]
+struct Collected {
+    tags: Tags,
+    track_number: Option<String>,
+    track_total: Option<String>,
+}
+
+impl Collected {
+    fn absorb(&mut self, rev: &MetadataRevision) {
+        let per_track = rev.per_track.iter().flat_map(|t| &t.metadata.tags);
+        for tag in rev.media.tags.iter().chain(per_track) {
+            let Some(std) = &tag.std else {
+                continue;
+            };
+            let (slot, value) = match std {
+                StandardTag::TrackTitle(v) => (&mut self.tags.title, v.to_string()),
+                StandardTag::Artist(v) => (&mut self.tags.artist, v.to_string()),
+                StandardTag::Album(v) => (&mut self.tags.album, v.to_string()),
+                StandardTag::Genre(v) => (&mut self.tags.genre, v.to_string()),
+                // Vorbis comments often hold the comment as DESCRIPTION.
+                StandardTag::Comment(v) | StandardTag::Description(v) => {
+                    (&mut self.tags.comment, v.to_string())
+                }
+                StandardTag::RecordingDate(v) | StandardTag::ReleaseDate(v) => {
+                    (&mut self.tags.year, v.to_string())
+                }
+                StandardTag::RecordingYear(y) | StandardTag::ReleaseYear(y) => {
+                    (&mut self.tags.year, y.to_string())
+                }
+                StandardTag::TrackNumber(n) => (&mut self.track_number, n.to_string()),
+                StandardTag::TrackTotal(n) => (&mut self.track_total, n.to_string()),
+                _ => continue,
+            };
+            let value = value.trim();
+            if slot.is_none() && !value.is_empty() {
+                *slot = Some(value.to_owned());
+            }
+        }
+    }
+
+    fn finish(self) -> Tags {
+        let Collected {
+            mut tags,
+            track_number,
+            track_total,
+        } = self;
+        tags.track = match (track_number, track_total) {
+            (Some(n), Some(total)) => Some(format!("{n}/{total}")),
+            (n, _) => n,
+        };
+        tags
+    }
+}
+
 /// The tags in every metadata revision read so far, or with `latest`, in the newest only.
-/// Where a tag appears more than once, the first non-empty value counts, from the oldest
-/// revision on, and in each the media's tags before the track's.
+/// Where a tag appears more than once, the first non-empty value counts: other revisions
+/// before ID3v1, each in the order they were read, and in each revision the media's tags
+/// before the track's. A file with both an ID3v1 and an ID3v2 tag has its trailing ID3v1 tag
+/// found first, since it sits at the end, though ID3v2 is the newer, fuller tag and the only
+/// one that holds text outside ISO-8859-1; ID3v1 still fills in tags ID3v2 lacks.
 fn read_tags(format: &mut dyn FormatReader, latest: bool) -> Tags {
-    let mut tags = Tags::default();
-    let mut track_number = None;
-    let mut track_total = None;
+    let mut other = Collected::default();
+    let mut id3v1 = Collected::default();
     let mut log = format.metadata();
     if latest {
         log.skip_to_latest();
     }
     loop {
         if let Some(rev) = log.current() {
-            let per_track = rev.per_track.iter().flat_map(|t| &t.metadata.tags);
-            for tag in rev.media.tags.iter().chain(per_track) {
-                let Some(std) = &tag.std else {
-                    continue;
-                };
-                let (slot, value) = match std {
-                    StandardTag::TrackTitle(v) => (&mut tags.title, v.to_string()),
-                    StandardTag::Artist(v) => (&mut tags.artist, v.to_string()),
-                    StandardTag::Album(v) => (&mut tags.album, v.to_string()),
-                    StandardTag::Genre(v) => (&mut tags.genre, v.to_string()),
-                    // Vorbis comments often hold the comment as DESCRIPTION.
-                    StandardTag::Comment(v) | StandardTag::Description(v) => {
-                        (&mut tags.comment, v.to_string())
-                    }
-                    StandardTag::RecordingDate(v) | StandardTag::ReleaseDate(v) => {
-                        (&mut tags.year, v.to_string())
-                    }
-                    StandardTag::RecordingYear(y) | StandardTag::ReleaseYear(y) => {
-                        (&mut tags.year, y.to_string())
-                    }
-                    StandardTag::TrackNumber(n) => (&mut track_number, n.to_string()),
-                    StandardTag::TrackTotal(n) => (&mut track_total, n.to_string()),
-                    _ => continue,
-                };
-                let value = value.trim();
-                if slot.is_none() && !value.is_empty() {
-                    *slot = Some(value.to_owned());
-                }
+            if rev.info.metadata == METADATA_ID_ID3V1 {
+                id3v1.absorb(rev);
+            } else {
+                other.absorb(rev);
             }
         }
         if log.pop().is_none() {
             break;
         }
     }
-    tags.track = match (track_number, track_total) {
-        (Some(n), Some(total)) => Some(format!("{n}/{total}")),
-        (n, _) => n,
-    };
-    tags
+    let Collected {
+        tags: other_tags,
+        track_number: other_number,
+        track_total: other_total,
+    } = other;
+    let Collected {
+        tags: v1_tags,
+        track_number: v1_number,
+        track_total: v1_total,
+    } = id3v1;
+    Collected {
+        tags: Tags {
+            title: other_tags.title.or(v1_tags.title),
+            artist: other_tags.artist.or(v1_tags.artist),
+            album: other_tags.album.or(v1_tags.album),
+            year: other_tags.year.or(v1_tags.year),
+            genre: other_tags.genre.or(v1_tags.genre),
+            comment: other_tags.comment.or(v1_tags.comment),
+            track: None,
+        },
+        track_number: other_number.or(v1_number),
+        track_total: other_total.or(v1_total),
+    }
+    .finish()
 }
 
 impl Source {
@@ -512,6 +565,93 @@ pub(super) mod tests {
         tag.extend((0..4).rev().map(|i| ((n >> (7 * i)) & 0x7F) as u8));
         tag.extend_from_slice(&body);
         tag
+    }
+
+    /// An ID3v2.3 tag with UTF-16 (BOM included) frames: (frame id, text).
+    fn id3v2_utf16(frames: &[(&str, &str)]) -> Vec<u8> {
+        let mut body = Vec::new();
+        for (id, text) in frames {
+            let mut data = vec![1u8]; // UTF-16 with BOM
+            data.extend_from_slice(&[0xFF, 0xFE]);
+            data.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+            body.extend_from_slice(id.as_bytes());
+            body.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+            body.extend_from_slice(&[0, 0]);
+            body.extend_from_slice(&data);
+        }
+        let n = u32::try_from(body.len()).unwrap();
+        let mut tag = b"ID3\x03\x00\x00".to_vec();
+        tag.extend((0..4).rev().map(|i| ((n >> (7 * i)) & 0x7F) as u8));
+        tag.extend_from_slice(&body);
+        tag
+    }
+
+    /// An ID3v1.1 tag, 128 bytes: (title, artist, album, year, comment, track), in GBK bytes.
+    fn id3v1_gbk(title: &[u8], artist: &[u8], album: &[u8]) -> Vec<u8> {
+        let mut tag = vec![0u8; 128];
+        tag[..3].copy_from_slice(b"TAG");
+        for (field, value) in [(3, title), (33, artist), (63, album)] {
+            tag[field..field + value.len()].copy_from_slice(value);
+        }
+        tag
+    }
+
+    /// MPEG-1 Layer III frames at 128 kbit/s, 44.1 kHz, stereo: enough of them for symphonia
+    /// to recognise the stream. The frames are silence and are not decoded here.
+    fn mp3_body() -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(200 * 417);
+        for _ in 0..200 {
+            bytes.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x00]);
+            bytes.extend_from_slice(&[0u8; 417 - 4]);
+        }
+        bytes
+    }
+
+    #[test]
+    fn an_id3v2_tag_wins_over_a_gbk_id3v1_tag_that_comes_first() {
+        // The ID3v1 tag is found first (at the end of the file) and its GBK bytes read as
+        // ISO-8859-1 would be mojibake; the ID3v2 tag has the same words in UTF-16.
+        let v1 = id3v1_gbk(
+            b"\xcc\xec\xba\xda\xba\xda",
+            b"\xcb\xef\xd1\xe0\xd7\xcb",
+            b"\xcb\xef\xd1\xe0\xd7\xcb\xcd\xac\xc3\xfb\xd7\xa8\xbc\xad",
+        );
+        let mut bytes = id3v2_utf16(&[
+            ("TIT2", "天黑黑"),
+            ("TPE1", "孙燕姿"),
+            ("TALB", "孙燕姿同名专辑"),
+        ]);
+        bytes.extend_from_slice(&mp3_body());
+        bytes.extend_from_slice(&v1);
+        let path = std::env::temp_dir().join(format!("neoamp-{}-gbk.mp3", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let info = probe(&path).unwrap();
+        let d = details(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(info.title.as_deref(), Some("孙燕姿 - 天黑黑"));
+        assert_eq!(d.tags.title.as_deref(), Some("天黑黑"));
+        assert_eq!(d.tags.artist.as_deref(), Some("孙燕姿"));
+        assert_eq!(d.tags.album.as_deref(), Some("孙燕姿同名专辑"));
+    }
+
+    #[test]
+    fn an_id3v1_only_file_keeps_its_tags() {
+        // Without ID3v2 the ID3v1 tag is all there is, so it still supplies the tags.
+        let mut bytes = mp3_body();
+        let mut v1 = id3v1_gbk(b"Night", b"Singer", b"Record");
+        v1[127] = 17; // Rock
+        v1[125] = 0; // comment is shortened for the track number
+        v1[126] = 4; // track 4
+        bytes.extend_from_slice(&v1);
+        let path = std::env::temp_dir().join(format!("neoamp-{}-v1.mp3", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let d = details(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(d.tags.title.as_deref(), Some("Night"));
+        assert_eq!(d.tags.artist.as_deref(), Some("Singer"));
+        assert_eq!(d.tags.album.as_deref(), Some("Record"));
+        assert_eq!(d.tags.genre.as_deref(), Some("Rock"));
+        assert_eq!(d.tags.track.as_deref(), Some("4"));
     }
 
     #[test]
