@@ -1041,8 +1041,11 @@ Two files share one folder, with the skins and presets the menus list:
   be read as settings is renamed `settings.toml.bad`, and NeoAmp starts with
   the defaults.
 - `playlist.m3u8` is the playlist as an extended M3U file, which other players
-  can open too. Entries whose length it records are not scanned again at
-  startup. Streams are kept as their URLs, titled with their station's name.
+  can open too. The titles and lengths of its entries are read again from
+  their files at startup, so a tag edited since shows up, and a title saved
+  by an older version that read its tags wrongly is corrected. Streams are
+  kept as their URLs, titled with their station's name, and are not read at
+  startup.
 - `skins/` (`Skins\` on Windows and macOS) holds the skins the Skins menu
   lists. A skin opened from anywhere else, dropped onto a window or given on
   the command line is copied in, so it stays listed.
