@@ -601,7 +601,9 @@ through the entries in the order they played.
 read in the background and fill in the playlist. A file with both an ID3v2
 and an ID3v1 tag is titled by the ID3v2 tag, which as well as being newer
 and fuller is the only one that holds text outside ISO-8859-1; ID3v1 fills
-in tags ID3v2 lacks.
+in tags ID3v2 lacks. Old tags that store GBK or Big5 (Chinese) or UTF-8
+bytes where ISO-8859-1 is declared are decoded as what they really are, so
+titles such as `Áº¾²Èã - ÄþÏÄ` show as `梁静茹 - 宁夏`.
 
 **Playlist files.** NeoAmp reads and writes extended M3U (`.m3u`, `.m3u8`) and
 Winamp's PLS (`.pls`), from LIST OPTS, the file dialogs, the command line and
@@ -611,9 +613,11 @@ file gives keep its title and length; the others have their tags read. Since
 playlists often come from Windows:
 
 - Lines may end in `\r\n` or `\n`.
-- Text that is not UTF-8 is read as Windows-1252, the codepage Winamp wrote
-  on Western systems. On Linux, a non-UTF-8 name is first tried as the file
-  system's own bytes, then as Windows-1252.
+- Text that is not UTF-8 is read as GBK or Big5 when it looks like Chinese
+  text, and as Windows-1252 otherwise, the codepage Winamp wrote on Western
+  systems. Titles saved as mojibake by older versions are repaired too. On
+  Linux, a non-UTF-8 name is first tried as the file
+  system's own bytes, then as GBK, Big5 or Windows-1252.
 - Relative paths are taken from the playlist's folder. Off Windows, a
   relative path with backslashes and no forward slashes (`Rock\01.mp3`) has
   them turned into separators. `.` and `..` are resolved by name, as Winamp
@@ -732,8 +736,9 @@ its name and web site, and the stream's format, bitrate, sample rate and
 channels. It follows the stream as the songs change. Tags come from
 whatever the file holds (ID3v1 and ID3v2, APE, Vorbis comments, FLAC, MP4 and
 RIFF INFO tags); a file with both an ID3v1 and an ID3v2 tag is shown by the
-ID3v2 tag, and ID3v1 fills in any it lacks. A Vorbis DESCRIPTION counts as
-the comment. Like the Jump to file dialog, it is an ordinary window with the
+ID3v2 tag, and ID3v1 fills in any it lacks. GBK and Big5 bytes in
+ISO-8859-1 fields are decoded as Chinese, as in the playlist. A Vorbis
+DESCRIPTION counts as the comment. Like the Jump to file dialog, it is an ordinary window with the
 system's title bar, drawn
 in the menus' font, and it has no clipboard: its text cannot be selected or
 copied.

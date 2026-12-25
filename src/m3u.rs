@@ -90,7 +90,8 @@ fn parse_extinf(text: &[u8]) -> (Option<u32>, String) {
         .and_then(|s| s.parse::<i64>().ok())
         .filter(|&s| s > 0)
         .and_then(|s| u32::try_from(s).ok());
-    (seconds, title.trim().to_owned())
+    let title = crate::legacy_text::repair_legacy_text(title.trim()).into_owned();
+    (seconds, title)
 }
 
 #[cfg(test)]
@@ -150,6 +151,20 @@ mod tests {
             ],
             "the rtsp stream is skipped, and its #EXTINF does not stick to the next entry"
         );
+    }
+
+    #[test]
+    fn gbk_titles_and_saved_latin1_mojibake_titles_are_repaired() {
+        let mut text =
+            b"#EXTM3U\n#EXTINF:210,\xc1\xba\xbe\xb2\xc8\xe3 - \xc4\xfe\xcf\xc4\n001.mp3\n\
+              #EXTINF:110,"
+                .to_vec();
+        // A title saved by an older version: GBK bytes read as ISO-8859-1, then written as UTF-8.
+        text.extend_from_slice("´º¹âÕ§Ð¹".as_bytes());
+        text.extend_from_slice(b"\n002.mp3\n");
+        let got = parse(&text, Path::new("/lists"));
+        assert_eq!(got[0].title, "梁静茹 - 宁夏");
+        assert_eq!(got[1].title, "春光乍泄");
     }
 
     #[test]

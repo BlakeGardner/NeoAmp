@@ -196,6 +196,8 @@ impl Collected {
                 _ => continue,
             };
             let value = value.trim();
+            let value = crate::legacy_text::repair_legacy_text(value);
+            let value = value.trim();
             if slot.is_none() && !value.is_empty() {
                 *slot = Some(value.to_owned());
             }
@@ -567,6 +569,24 @@ pub(super) mod tests {
         tag
     }
 
+    /// An ID3v2.3 tag whose ISO-8859-1 frames hold raw `bytes`: (frame id, bytes).
+    fn id3v2_latin1(frames: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut body = Vec::new();
+        for (id, bytes) in frames {
+            let mut data = vec![0u8]; // ISO-8859-1
+            data.extend_from_slice(bytes);
+            body.extend_from_slice(id.as_bytes());
+            body.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+            body.extend_from_slice(&[0, 0]);
+            body.extend_from_slice(&data);
+        }
+        let n = u32::try_from(body.len()).unwrap();
+        let mut tag = b"ID3\x03\x00\x00".to_vec();
+        tag.extend((0..4).rev().map(|i| ((n >> (7 * i)) & 0x7F) as u8));
+        tag.extend_from_slice(&body);
+        tag
+    }
+
     /// An ID3v2.3 tag with UTF-16 (BOM included) frames: (frame id, text).
     fn id3v2_utf16(frames: &[(&str, &str)]) -> Vec<u8> {
         let mut body = Vec::new();
@@ -652,6 +672,59 @@ pub(super) mod tests {
         assert_eq!(d.tags.album.as_deref(), Some("Record"));
         assert_eq!(d.tags.genre.as_deref(), Some("Rock"));
         assert_eq!(d.tags.track.as_deref(), Some("4"));
+    }
+
+    #[test]
+    fn gbk_bytes_in_iso8859_1_id3v2_frames_are_repaired() {
+        // Old Chinese MP3s mark GBK bytes as ISO-8859-1, which symphonia decodes as mojibake.
+        let mut bytes = id3v2_latin1(&[
+            ("TIT2", b"\xc4\xfe\xcf\xc4"),         // 宁夏 in GBK
+            ("TPE1", b"\xc1\xba\xbe\xb2\xc8\xe3"), // 梁静茹 in GBK
+            ("TALB", b"\xb9\xca\xcf\xe7"),         // 故乡 in GBK
+        ]);
+        bytes.extend_from_slice(&mp3_body());
+        let path = std::env::temp_dir().join(format!("neoamp-{}-gbk-v2.mp3", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let info = probe(&path).unwrap();
+        let d = details(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(info.title.as_deref(), Some("梁静茹 - 宁夏"));
+        assert_eq!(d.tags.title.as_deref(), Some("宁夏"));
+        assert_eq!(d.tags.artist.as_deref(), Some("梁静茹"));
+        assert_eq!(d.tags.album.as_deref(), Some("故乡"));
+    }
+
+    #[test]
+    fn gbk_id3v1_only_tags_are_repaired() {
+        let mut bytes = mp3_body();
+        bytes.extend_from_slice(&id3v1_gbk(
+            b"\xc4\xfe\xcf\xc4",         // 宁夏
+            b"\xc1\xba\xbe\xb2\xc8\xe3", // 梁静茹
+            b"",
+        ));
+        let path = std::env::temp_dir().join(format!("neoamp-{}-gbk-v1.mp3", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let info = probe(&path).unwrap();
+        let d = details(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(info.title.as_deref(), Some("梁静茹 - 宁夏"));
+        assert_eq!(d.tags.title.as_deref(), Some("宁夏"));
+        assert_eq!(d.tags.artist.as_deref(), Some("梁静茹"));
+    }
+
+    #[test]
+    fn big5_id3v1_only_tags_are_repaired() {
+        let mut bytes = mp3_body();
+        bytes.extend_from_slice(&id3v1_gbk(
+            b"\xa4\xd1\xb6\xc2\xb6\xc2", // 天黑黑 in Big5
+            b"\xa9\x50\xaa\x4e\xad\xdb", // 周杰倫 in Big5
+            b"",
+        ));
+        let path = std::env::temp_dir().join(format!("neoamp-{}-big5-v1.mp3", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let info = probe(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(info.title.as_deref(), Some("周杰倫 - 天黑黑"));
     }
 
     #[test]

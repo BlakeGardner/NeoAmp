@@ -82,7 +82,9 @@ pub fn parse(bytes: &[u8], base: &Path) -> Vec<Track> {
         if let Some(n) = number(b"file") {
             entries.entry(n).or_default().file = Some(value.to_vec());
         } else if let Some(n) = number(b"title") {
-            entries.entry(n).or_default().title = Some(decode_text(value).trim().to_owned());
+            let title = decode_text(value);
+            entries.entry(n).or_default().title =
+                Some(crate::legacy_text::repair_legacy_text(title.trim()).into_owned());
         } else if let Some(n) = number(b"length") {
             entries.entry(n).or_default().seconds = decode_text(value)
                 .trim()
@@ -136,6 +138,14 @@ mod tests {
                 Track::from_path(Path::new("/lists").join("four.ogg")),
             ]
         );
+    }
+
+    #[test]
+    fn gbk_titles_are_repaired() {
+        let text = b"[playlist]\r\nFile1=a.mp3\r\n\
+                     Title1=\xc1\xba\xbe\xb2\xc8\xe3 - \xc4\xfe\xcf\xc4\r\nLength1=210\r\n";
+        let got = parse(text, Path::new("/lists"));
+        assert_eq!(got[0].title, "梁静茹 - 宁夏");
     }
 
     #[test]

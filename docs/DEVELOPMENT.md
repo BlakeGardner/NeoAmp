@@ -179,6 +179,11 @@ program does the same:
   [ab_glyph](https://crates.io/crates/ab_glyph): it parses a glyph when it is
   first drawn, so the 49,000-glyph font does not cost memory or startup time
   for its unused half.
+- `src/legacy_text.rs` repairs legacy Chinese text: GBK, Big5 and UTF-8
+  bytes in tags or playlists that were read as ISO-8859-1 or Windows-1252
+  are decoded with [encoding_rs](https://crates.io/crates/encoding_rs), and
+  the result is scored against the common characters of GB2312 and Big5 so
+  that real accented Latin text is left alone.
 - `src/settings.rs` remembers the settings and the playlist between runs (see
   [Saved settings](GUIDE.md#saved-settings)); `src/m3u.rs` reads and writes
   the playlist file.
