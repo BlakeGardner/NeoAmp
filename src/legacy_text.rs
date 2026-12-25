@@ -51,6 +51,22 @@ pub fn repair_legacy_text(input: &str) -> Cow<'_, str> {
     }
 }
 
+/// Decodes raw bytes of an ISO-8859-1 text field that may really hold UTF-8, GBK or Big5.
+///
+/// Bytes that fit none of those are returned as ISO-8859-1, as the tag declared.
+#[must_use]
+pub(crate) fn decode_legacy_bytes(bytes: &[u8]) -> Cow<'_, str> {
+    if let Ok(text) = std::str::from_utf8(bytes)
+        && !has_control(text)
+    {
+        return Cow::Borrowed(text);
+    }
+    if let Some(text) = decode_chinese(bytes) {
+        return Cow::Owned(text);
+    }
+    Cow::Owned(bytes.iter().map(|&b| char::from(b)).collect())
+}
+
 /// Decodes `bytes` as GBK or Big5 when the result looks like Chinese text, returning `None`
 /// when neither does (for example Windows-1252 text such as `café`).
 pub(crate) fn decode_chinese(bytes: &[u8]) -> Option<String> {
@@ -218,6 +234,13 @@ mod tests {
         ] {
             assert_eq!(repair_legacy_text(text), text, "{text}");
         }
+    }
+
+    #[test]
+    fn raw_iso8859_1_bytes_decode_as_utf8_gbk_or_latin1() {
+        assert_eq!(decode_legacy_bytes(b"\xcc\xd5\x86\xb4"), "陶喆");
+        assert_eq!(decode_legacy_bytes(b"\xc3\xa9"), "é");
+        assert_eq!(decode_legacy_bytes(b"caf\xe9"), "café");
     }
 
     #[test]

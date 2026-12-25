@@ -33,6 +33,7 @@
 mod decode;
 mod device;
 mod eq;
+mod id3;
 mod output;
 mod resample;
 mod scan;

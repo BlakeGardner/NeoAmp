@@ -67,7 +67,13 @@ fn open_format(path: &Path) -> Result<(Opened, FileDetails)> {
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
     }
-    probe_format(mss, &hint, size)
+    let (mut opened, mut details) = probe_format(mss, &hint, size)?;
+    let raw = super::id3::read(path);
+    if super::id3::fill_lossy(&raw, &mut details.tags) {
+        details.info.title = details.tags.playlist_title();
+        opened.info = details.info.clone();
+    }
+    Ok((opened, details))
 }
 
 /// Recognise what `mss` holds, `size` bytes of it if that is known, and read its tags.
@@ -692,6 +698,23 @@ pub(super) mod tests {
         assert_eq!(d.tags.title.as_deref(), Some("宁夏"));
         assert_eq!(d.tags.artist.as_deref(), Some("梁静茹"));
         assert_eq!(d.tags.album.as_deref(), Some("故乡"));
+    }
+
+    #[test]
+    fn gbk_id3v2_frames_with_c1_bytes_are_recovered_from_the_raw_tag() {
+        // 陶喆 in GBK holds 0x86, which symphonia maps to U+FFFD in an ISO-8859-1 frame.
+        let mut bytes = id3v2_latin1(&[
+            ("TIT2", b"\xc4\xfe\xcf\xc4"), // 宁夏
+            ("TPE1", b"\xcc\xd5\x86\xb4"), // 陶喆
+        ]);
+        bytes.extend_from_slice(&mp3_body());
+        let path = std::env::temp_dir().join(format!("neoamp-{}-c1-v2.mp3", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let info = probe(&path).unwrap();
+        let d = details(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(info.title.as_deref(), Some("陶喆 - 宁夏"));
+        assert_eq!(d.tags.artist.as_deref(), Some("陶喆"));
     }
 
     #[test]
