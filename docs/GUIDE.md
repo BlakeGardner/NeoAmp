@@ -49,7 +49,7 @@ Each release also has NeoAmp as a Flatpak bundle for Linux (x86-64),
 `neoamp-v<version>-linux-x86_64.flatpak`. Install it with:
 
 ```bash
-flatpak install --user neoamp-v0.3.0-linux-x86_64.flatpak
+flatpak install --user neoamp-v0.3.1-linux-x86_64.flatpak
 ```
 
 It runs on the Freedesktop 26.08 runtime, which Flatpak fetches from
@@ -598,7 +598,12 @@ in which case a new round starts. Next always moves on; Previous goes back
 through the entries in the order they played.
 
 **Tags.** As files are added, their tags ("Artist - Title") and lengths are
-read in the background and fill in the playlist.
+read in the background and fill in the playlist. A file with both an ID3v2
+and an ID3v1 tag is titled by the ID3v2 tag, which as well as being newer
+and fuller is the only one that holds text outside ISO-8859-1; ID3v1 fills
+in tags ID3v2 lacks. Old tags that store GBK or Big5 (Chinese) or UTF-8
+bytes where ISO-8859-1 is declared are decoded as what they really are, so
+titles such as `Áº¾²Èã - ÄþÏÄ` show as `梁静茹 - 宁夏`.
 
 **Playlist files.** NeoAmp reads and writes extended M3U (`.m3u`, `.m3u8`) and
 Winamp's PLS (`.pls`), from LIST OPTS, the file dialogs, the command line and
@@ -608,9 +613,11 @@ file gives keep its title and length; the others have their tags read. Since
 playlists often come from Windows:
 
 - Lines may end in `\r\n` or `\n`.
-- Text that is not UTF-8 is read as Windows-1252, the codepage Winamp wrote
-  on Western systems. On Linux, a non-UTF-8 name is first tried as the file
-  system's own bytes, then as Windows-1252.
+- Text that is not UTF-8 is read as GBK or Big5 when it looks like Chinese
+  text, and as Windows-1252 otherwise, the codepage Winamp wrote on Western
+  systems. Titles saved as mojibake by older versions are repaired too. On
+  Linux, a non-UTF-8 name is first tried as the file
+  system's own bytes, then as GBK, Big5 or Windows-1252.
 - Relative paths are taken from the playlist's folder. Off Windows, a
   relative path with backslashes and no forward slashes (`Rock\01.mp3`) has
   them turned into separators. `.` and `..` are resolved by name, as Winamp
@@ -728,8 +735,11 @@ says: the song (as the title), the genre, its description (as the comment),
 its name and web site, and the stream's format, bitrate, sample rate and
 channels. It follows the stream as the songs change. Tags come from
 whatever the file holds (ID3v1 and ID3v2, APE, Vorbis comments, FLAC, MP4 and
-RIFF INFO tags); a Vorbis DESCRIPTION counts as the comment. Like the Jump
-to file dialog, it is an ordinary window with the system's title bar, drawn
+RIFF INFO tags); a file with both an ID3v1 and an ID3v2 tag is shown by the
+ID3v2 tag, and ID3v1 fills in any it lacks. GBK and Big5 bytes in
+ISO-8859-1 fields are decoded as Chinese, as in the playlist. A Vorbis
+DESCRIPTION counts as the comment. Like the Jump to file dialog, it is an ordinary window with the
+system's title bar, drawn
 in the menus' font, and it has no clipboard: its text cannot be selected or
 copied.
 
@@ -957,9 +967,12 @@ Family names are matched ignoring case, as Windows matched them. A font made
 to another's measurements takes the same room, letter for letter, and differs
 only in the shapes of a few letters. Windows' bitmap fonts (`.fon`, such as
 MS Sans Serif) get Liberation Sans too, as with Webamp's fallback to Arial.
+Characters in Chinese, Japanese and Korean, which the Latin fonts above
+lack, are drawn with the built-in Droid Sans Fallback in whichever skin font
+is showing, in the playlist and in the menus and dialogs.
 
 The fonts are in `fonts/`, which lists where each comes from and its licence
-([fonts/README.md](../fonts/README.md)); they add 2 MB to the program.
+([fonts/README.md](../fonts/README.md)); they add 5.5 MB to the program.
 
 **Mouse pointers.** Winamp skins can carry their own pointers as `.cur` files,
 one for each part of the windows: `TITLEBAR.CUR` over the main title bar,
@@ -1033,8 +1046,11 @@ Two files share one folder, with the skins and presets the menus list:
   be read as settings is renamed `settings.toml.bad`, and NeoAmp starts with
   the defaults.
 - `playlist.m3u8` is the playlist as an extended M3U file, which other players
-  can open too. Entries whose length it records are not scanned again at
-  startup. Streams are kept as their URLs, titled with their station's name.
+  can open too. The titles and lengths of its entries are read again from
+  their files at startup, so a tag edited since shows up, and a title saved
+  by an older version that read its tags wrongly is corrected. Streams are
+  kept as their URLs, titled with their station's name, and are not read at
+  startup.
 - `skins/` (`Skins\` on Windows and macOS) holds the skins the Skins menu
   lists. A skin opened from anywhere else, dropped onto a window or given on
   the command line is copied in, so it stays listed.

@@ -573,11 +573,12 @@ impl Track {
     /// An entry for `path` whose tags have not been read: titled by its file name.
     #[must_use]
     pub fn from_path(path: PathBuf) -> Track {
+        let name = path.file_stem().map_or_else(
+            || path.display().to_string(),
+            |s| s.to_string_lossy().into_owned(),
+        );
         Track {
-            title: path.file_stem().map_or_else(
-                || path.display().to_string(),
-                |s| s.to_string_lossy().into_owned(),
-            ),
+            title: crate::legacy_text::repair_legacy_text(&name).into_owned(),
             seconds: None,
             location: Location::File(path),
         }

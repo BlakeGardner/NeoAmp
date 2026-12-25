@@ -1,6 +1,6 @@
 [package]
 name = "neoamp"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.88"
 description = "A music player with a pixel-exact classic Winamp 2.x-style interface, skinnable with .wsz skins"
@@ -22,6 +22,9 @@ image = { version = "0.25", default-features = false, features = ["bmp", "png", 
 # images and loads no files an SVG names.
 resvg = { version = "0.48", default-features = false }
 fontdue = "0.9"
+# Lazy glyph outlining for the CJK fallback font (src/font.rs): fontdue parses every glyph
+# up front, which costs too much memory for a font of 49,000 glyphs.
+ab_glyph = "0.2"
 anyhow = "1"
 log = "0.4"
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
@@ -49,6 +52,8 @@ serde_json = "1"
 # (src/update.rs). Pure Rust, and already used by env_logger. It reads the system's time zone
 # database, or on Windows, which has none, a copy built in.
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform", "serde"] }
+# GBK and Big5 decoding for legacy tags and playlist text (src/legacy_text.rs). Pure Rust.
+encoding_rs = "0.8"
 dirs = "6"
 softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
 # HTTPS for internet radio (src/http.rs), the same on every platform. ring is its crypto: it

@@ -425,9 +425,10 @@ https://radio.example/llama.pls
 - Each entry is an optional `#EXTINF:<seconds>,<title>` line followed by the
   file's path, or for an internet radio stream its `http://` or `https://`
   URL. `-1` means the length is not known yet; a stream's is always `-1`.
-- NeoAmp shows the title and length from the file straight away. At startup
-  it reads the tags again only for entries whose length is unknown, so a tag
-  edited since shows up when that track next plays.
+- NeoAmp shows the title and length from the file straight away, and reads
+  the tags again at startup in the background, so a tag edited since shows
+  up, and a title an older version saved wrongly is corrected. Streams are
+  not read at startup.
 - Paths are absolute when NeoAmp writes them. In a hand-edited file, relative
   paths are taken from the folder holding `playlist.m3u8`.
 - Lines starting with `#` other than `#EXTINF` are skipped, and so are blank

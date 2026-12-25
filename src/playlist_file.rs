@@ -283,11 +283,15 @@ pub(crate) fn strip_prefix_ignore_case<'a>(bytes: &'a [u8], prefix: &[u8]) -> Op
         .then(|| &bytes[prefix.len()..])
 }
 
-/// Text from a playlist: UTF-8 if it is valid UTF-8, else Windows-1252.
+/// Text from a playlist: UTF-8 if it is valid UTF-8, else GBK or Big5 when it looks like
+/// Chinese text, else Windows-1252.
 pub(crate) fn decode_text(bytes: &[u8]) -> Cow<'_, str> {
     match std::str::from_utf8(bytes) {
         Ok(text) => Cow::Borrowed(text),
-        Err(_) => Cow::Owned(bytes.iter().map(|&b| cp1252(b)).collect()),
+        Err(_) => match crate::legacy_text::decode_chinese(bytes) {
+            Some(text) => Cow::Owned(text),
+            None => Cow::Owned(bytes.iter().map(|&b| cp1252(b)).collect()),
+        },
     }
 }
 
@@ -465,6 +469,11 @@ mod tests {
     fn text_that_is_not_utf8_is_windows_1252() {
         assert_eq!(decode_text(b"caf\xE9 \x93hi\x94 \x80"), "café “hi” €");
         assert_eq!(decode_text("ü".as_bytes()), "ü");
+        assert_eq!(
+            decode_text(b"\xc1\xba\xbe\xb2\xc8\xe3 - \xc4\xfe\xcf\xc4"),
+            "梁静茹 - 宁夏",
+            "GBK text is decoded as Chinese rather than Windows-1252"
+        );
     }
 
     #[test]

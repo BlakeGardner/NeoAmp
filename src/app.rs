@@ -412,7 +412,7 @@ pub fn run(opts: Options) -> Result<()> {
     let saved_tracks = if files.is_empty() || opts.enqueue {
         let tracks = store.as_ref().and_then(Store::load_playlist);
         if let Some(tracks) = &tracks {
-            app.restore_playlist(tracks, settings.playlist.current);
+            restore_playlist(&mut app.ui, &app.scanner, tracks, settings.playlist.current);
         }
         tracks
     } else {
@@ -439,6 +439,22 @@ pub fn run(opts: Options) -> Result<()> {
 /// `path` made absolute against the current folder, or unchanged if that cannot be read.
 fn absolute(path: PathBuf) -> PathBuf {
     std::path::absolute(&path).unwrap_or(path)
+}
+
+/// Put the saved playlist back, stopped on entry `current`. The tags of files are read again
+/// in the background even when their length was saved, so a title saved by an older version
+/// that read its tags wrongly, or one whose tags changed since, is replaced. Streams are not
+/// scanned: only playing one tells what it is.
+fn restore_playlist(ui: &mut Ui, scanner: &Scanner, tracks: &[Track], current: usize) {
+    let added = ui.add_tracks(tracks.to_vec());
+    for (i, track) in ui.tracks.iter().enumerate().skip(added.start) {
+        if let Some(path) = track.location.path() {
+            scanner.scan(i, path.to_path_buf());
+        }
+    }
+    if let Some(last) = ui.tracks.len().checked_sub(1) {
+        ui.select(current.min(last));
+    }
 }
 
 /// Copy a skin into the skins folder, where the Skins menu lists it, and return the copy's
@@ -1537,15 +1553,6 @@ impl App {
             self.ui.play_track(added.start, actions);
         }
         added
-    }
-
-    /// Put the saved playlist back, stopped on entry `current`. Only entries whose length was
-    /// not known when it was saved have their tags read again.
-    fn restore_playlist(&mut self, tracks: &[Track], current: usize) {
-        let _ = self.add_tracks(tracks.to_vec(), false, &mut Vec::new());
-        if let Some(last) = self.ui.tracks.len().checked_sub(1) {
-            self.ui.select(current.min(last));
-        }
     }
 
     /// Everything to remember, as it is now.
@@ -3193,6 +3200,7 @@ impl ApplicationHandler for App {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -3247,5 +3255,62 @@ mod tests {
         assert_eq!(rescale_offset(550, 2.0, 1.5), 413);
         // Under the main window and the equalizer.
         assert_eq!(rescale_offset(232, 1.0, 2.5), 580);
+    }
+
+    #[test]
+    fn restoring_the_playlist_reads_saved_file_titles_again() {
+        // A title saved wrongly (the mojibake an older version read from the ID3v1 tag) is
+        // replaced by the file's tags, even though its length was saved too.
+        let mut bytes = b"ID3\x03\x00\x00".to_vec();
+        let mut body = Vec::new();
+        for (id, text) in [("TIT2", "天黑黑"), ("TPE1", "孙燕姿")] {
+            let mut data = vec![1u8, 0xFF, 0xFE];
+            data.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+            body.extend_from_slice(id.as_bytes());
+            body.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+            body.extend_from_slice(&[0, 0]);
+            body.extend_from_slice(&data);
+        }
+        let n = u32::try_from(body.len()).unwrap();
+        bytes.extend((0..4).rev().map(|i| ((n >> (7 * i)) & 0x7F) as u8));
+        bytes.extend_from_slice(&body);
+        for _ in 0..200 {
+            bytes.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x00]);
+            bytes.extend_from_slice(&[0u8; 417 - 4]);
+        }
+        let path = std::env::temp_dir().join(format!("neoamp-{}-restore.mp3", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let saved = vec![
+            Track {
+                title: "ËïÑà×Ë - ÌìºÚºÚ".into(),
+                seconds: Some(236),
+                location: Location::File(path.clone()),
+            },
+            Track {
+                title: "Radio".into(),
+                seconds: None,
+                location: Location::Url("https://radio.example/llama".into()),
+            },
+        ];
+        let mut ui = Ui::new();
+        let scanner = Scanner::new().unwrap();
+        restore_playlist(&mut ui, &scanner, &saved, 1);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut got = 0;
+        while got < 1 {
+            if let Some((i, p, info)) = scanner.poll() {
+                ui.set_track_info(i, &p, &info);
+                got += 1;
+            } else {
+                assert!(Instant::now() < deadline, "the scanner never answered");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(ui.tracks[0].title, "孙燕姿 - 天黑黑");
+        // 200 MPEG-1 Layer III frames at 44.1 kHz, about 5.2 seconds.
+        assert_eq!(ui.tracks[0].seconds, Some(5));
+        assert_eq!(ui.tracks[1].title, "Radio");
+        assert_eq!(ui.tracks[1].seconds, None);
     }
 }

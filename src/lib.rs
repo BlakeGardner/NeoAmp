@@ -61,6 +61,7 @@ mod info_window;
 pub mod instance;
 pub mod jump;
 mod jump_window;
+mod legacy_text;
 pub mod library;
 pub mod list_box;
 pub mod m3u;
